@@ -51,6 +51,8 @@ let editorCaretPos = -1;
 let editorCaretLineIndex = -1;
 let editorSyncedSelStart = -1;
 let editorSyncedSelEnd = -1;
+let lastSavedContent = '';
+let isDocumentDirty = false;
 let mappedTextNodes = [];
 let cursorSyncRaf = null;
 let badgeHideTimer = null;
@@ -183,10 +185,15 @@ const focusPreviewIconIn = document.getElementById('focus-preview-icon-in');
 const focusPreviewToggleEdit = document.getElementById('focus-preview-toggle-edit');
 const focusPreviewTogglePreview = document.getElementById('focus-preview-toggle-preview');
 
-// Address Bar
+// Address Bar & Status Bar
 const actionBar = document.getElementById('action-bar');
 const addressBarName = document.getElementById('address-bar-name');
+const dirtyIndicator = document.getElementById('dirty-indicator');
 const addressBarMeta = document.getElementById('address-bar-meta');
+const statusBar = document.getElementById('status-bar');
+const statusCursor = document.getElementById('status-cursor');
+const statusDirty = document.getElementById('status-dirty');
+const statusCounts = document.getElementById('status-counts');
 
 // Format Picker Modal
 const formatPicker = document.getElementById('format-picker');
@@ -271,6 +278,7 @@ editor.addEventListener('input', () => {
     currentFileName = null;
     currentFileLastModified = null;
     currentFileHandle = null;
+    lastSavedContent = '';
     updateAddressBar();
     clearHandleInIDB();
     try {
@@ -280,9 +288,48 @@ editor.addEventListener('input', () => {
       console.warn('storage clear on editor empty failed:', err);
     }
   }
+  updateDirtyState();
   scheduleSessionSave();
   updateWelcomeState();
 });
+
+// Dirty Indicator & Status Bar Helpers
+function updateDirtyState() {
+  isDocumentDirty = (editor.value !== lastSavedContent) &&
+    (editor.value.length > 0 || currentFileName !== null);
+  if (dirtyIndicator) dirtyIndicator.classList.toggle('hidden', !isDocumentDirty);
+  if (statusDirty) statusDirty.classList.toggle('hidden', !isDocumentDirty);
+  if (actionBar) actionBar.classList.toggle('is-dirty', isDocumentDirty);
+}
+
+function markDocumentClean() {
+  lastSavedContent = editor.value;
+  updateDirtyState();
+}
+
+function updateStatusBarCounts() {
+  if (!statusCounts) return;
+  const lineCount = editorLineStarts.length;
+  const trimmed = editor.value.trim();
+  const wordCount = trimmed === '' ? 0 : trimmed.split(/\s+/).length;
+  const lineLabel = lineCount === 1 ? '1 line' : lineCount + ' lines';
+  const wordLabel = wordCount === 1 ? '1 word' : wordCount + ' words';
+  statusCounts.textContent = lineLabel + ', ' + wordLabel;
+}
+
+function updateStatusBarCursor() {
+  if (!statusCursor) return;
+  const pos = typeof editor.selectionStart === 'number' ? editor.selectionStart : 0;
+  const end = typeof editor.selectionEnd === 'number' ? editor.selectionEnd : pos;
+  const lineIdx = findLineIndexAtPos(pos);
+  const ln = lineIdx + 1;
+  const col = (pos - (editorLineStarts[lineIdx] || 0)) + 1;
+  let text = 'Ln ' + ln + ', Col ' + col;
+  if (end > pos) {
+    text += ' (' + (end - pos) + ' selected)';
+  }
+  statusCursor.textContent = text;
+}
 
 // Editor Mirror, Aligned Line Numbers, Active Line & Synced Selection Backdrop
 function findLineIndexAtPos(pos) {
@@ -429,6 +476,8 @@ function rebuildEditorMirror() {
 
   syncGutterHeights();
   syncEditorScroll();
+  updateStatusBarCounts();
+  updateStatusBarCursor();
 }
 
 function updateActiveEditorLine() {
@@ -967,6 +1016,7 @@ function syncFromPreviewSelection(sel) {
 function runCursorAndSelectionSync() {
   cursorSyncRaf = null;
   updateActiveEditorLine();
+  updateStatusBarCursor();
 
   if (!syncSelectionEnabled) {
     clearPreviewHighlight();
@@ -1508,6 +1558,7 @@ async function openFile() {
       editor.value = content;
       currentFileName = file.name;
       currentFileLastModified = file.lastModified;
+      markDocumentClean();
       renderMarkdown();
       await storeHandleInIDB(handle);
       persistSession({ immediate: true });
@@ -1632,6 +1683,7 @@ async function saveFileAs() {
       }
       // Step 48: real file saved via FSA -> leave fresh-document mode.
       inFreshDocumentMode = false;
+      markDocumentClean();
       updateAddressBar();
       persistSession({ immediate: true });
     } catch (err) {
@@ -1648,6 +1700,7 @@ async function saveFileAs() {
     // Step 48: legacy fallback save -> leave fresh-document mode (a file
     // with currentFileName now drives hasContent naturally).
     inFreshDocumentMode = false;
+    markDocumentClean();
     updateAddressBar();
     clearHandleInIDB();
     persistSession({ immediate: true });
@@ -1683,6 +1736,7 @@ async function saveFile() {
         console.debug('saveFile: post-write getFile() failed, using fallback timestamp:', err);
         currentFileLastModified = Date.now();
       }
+      markDocumentClean();
       updateAddressBar();
   } catch (err) {
     console.error('Save Error:', err);
@@ -1726,6 +1780,7 @@ function processFile(file) {
     editor.value = e.target.result;
     currentFileName = file.name;
     currentFileLastModified = file.lastModified;
+    markDocumentClean();
     renderMarkdown();
     persistSession({ immediate: true });
     updateAddressBar();
@@ -1953,6 +2008,7 @@ async function loadFromUrl(url) {
   currentFileName = deriveFilenameFromUrl(normalizedUrl, resp);
   currentFileLastModified = parseLastModified(resp.headers.get('Last-Modified'));
   currentFileHandle = null;
+  markDocumentClean();
   renderMarkdown();
   persistSession({ immediate: true });
   updateAddressBar();
@@ -2129,10 +2185,12 @@ function updateWelcomeState() {
     welcomeScreen.classList.remove('hidden');
     toolbar.classList.remove('hidden');
     actionBar.classList.add('hidden');
+    if (statusBar) statusBar.classList.add('hidden');
   } else {
     welcomeScreen.classList.add('hidden');
     toolbar.classList.remove('hidden');
     actionBar.classList.toggle('hidden', !hasContent);
+    if (statusBar) statusBar.classList.toggle('hidden', !hasContent);
   }
 }
 
@@ -2424,6 +2482,7 @@ function showRestoreBanner(snap) {
     editor.value = snap.content || '';
     currentFileName = snap.fileName || null;
     currentFileLastModified = snap.fileLastModified || null;
+    markDocumentClean();
     renderMarkdown();
     persistSession({ immediate: true });
     updateAddressBar();
@@ -2464,9 +2523,11 @@ function hideRestoreBanner() {
     editor.value = sessionSnap.content;
     currentFileName = sessionSnap.fileName || null;
     currentFileLastModified = sessionSnap.fileLastModified || null;
+    markDocumentClean();
     renderMarkdown();
     updateAddressBar();
   } else {
+    markDocumentClean();
     rebuildEditorMirror();
   }
 
