@@ -134,12 +134,24 @@
 
     <!-- Editor Pane -->
     <div id="editor-pane" class="pane-container">
-      <textarea id="editor" placeholder="Type Markdown or load a file above..."></textarea>
+      <div id="editor-wrapper">
+        <div id="editor-gutter" aria-hidden="true"></div>
+        <div id="editor-stage">
+          <div id="editor-backdrop" aria-hidden="true">
+            <div id="editor-highlights"></div>
+          </div>
+          <textarea id="editor" placeholder="Type Markdown or load a file above..."></textarea>
+        </div>
+      </div>
     </div>
 
     <!-- Preview Pane -->
     <div id="preview-pane" class="pane-container">
+      <div id="preview-resize-left" class="preview-resize-handle preview-resize-handle-left" title="Drag to resize preview width (double-click to reset)" aria-hidden="true"></div>
       <div id="preview"></div>
+      <div id="preview-cursor" class="hidden" aria-hidden="true"></div>
+      <div id="preview-resize-right" class="preview-resize-handle preview-resize-handle-right" title="Drag to resize preview width (double-click to reset)" aria-hidden="true"></div>
+      <div id="preview-width-badge" class="hidden" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -336,8 +348,27 @@
             <p><strong>Requirement:</strong> your host must serve <code>proxy.php</code> and have PHP enabled. On static-only hosts (GitHub Pages, S3, Netlify static), leave this off &mdash; every drag will fail until you switch hosts.</p>
           </details>
         </div>
+        <div class="settings-row">
+          <label class="settings-checkbox-label">
+            <input type="checkbox" id="setting-sync-selection" checked>
+            <span>Sync cursor and selection across panes</span>
+          </label>
+          <details id="sync-selection-help" class="settings-help">
+            <summary>How does this work?</summary>
+            <p>When enabled, your Markdown cursor is mirrored in the preview pane in magenta, and selecting text in either pane highlights the matching text in the other pane while keeping the preview view-only.</p>
+            <p>Disable this if you prefer a distraction-free preview or edit very large documents where real-time source mapping feels unnecessary.</p>
+          </details>
+        </div>
       </div>
     </div>
+  </div>
+
+  <!-- Editor Display Options Popover (positioned below #editor-options-btn) -->
+  <div id="editor-options-menu" class="options-popover" role="menu" aria-label="Editor Display Options">
+    <label class="options-toggle-item">
+      <input type="checkbox" id="opt-line-numbers" checked>
+      <span>Line numbers</span>
+    </label>
   </div>
 
   <!-- URL Loading Indicator (Step 30): floating overlay shown when drop-zone

@@ -35,6 +35,25 @@ const IDB_KEY = 'lastFile';
 const SESSION_SAVE_DEBOUNCE_MS = 500;
 const USE_PROXY_KEY = 'mdview.useProxy';
 const PROXY_HELP_SEEN_KEY = 'mdview.proxyHelpSeen';
+const SHOW_LINE_NUMBERS_KEY = 'mdview.showLineNumbers';
+const SYNC_SELECTION_KEY = 'mdview.syncSelection';
+const SYNC_HELP_SEEN_KEY = 'mdview.syncSelectionHelpSeen';
+const FOCUS_PREVIEW_WIDTH_KEY = 'mdview.focusPreviewWidth';
+const DEFAULT_FOCUS_PREVIEW_WIDTH = 800;
+const MIN_FOCUS_PREVIEW_WIDTH = 420;
+
+// Editor & Preview Sync State
+let lineNumbersEnabled = true;
+let syncSelectionEnabled = true;
+let editorLineStarts = [0];
+let editorActiveLineIndex = 0;
+let editorCaretPos = -1;
+let editorCaretLineIndex = -1;
+let editorSyncedSelStart = -1;
+let editorSyncedSelEnd = -1;
+let mappedTextNodes = [];
+let cursorSyncRaf = null;
+let badgeHideTimer = null;
 
 // Opt-in PHP proxy flag (Step 29). Persists across reloads. Defaults to off
 // so static-only deployments are unaffected. When on, loadFromUrl() routes
@@ -53,9 +72,71 @@ function setProxyEnabled(on) {
   }
 }
 
+// Line numbers preference (defaults ON unless explicitly stored as '0').
+function isLineNumbersEnabled() {
+  try { return localStorage.getItem(SHOW_LINE_NUMBERS_KEY) !== '0'; }
+  catch { return true; }
+}
+function setLineNumbersEnabled(on) {
+  lineNumbersEnabled = Boolean(on);
+  try {
+    if (lineNumbersEnabled) localStorage.removeItem(SHOW_LINE_NUMBERS_KEY);
+    else                    localStorage.setItem(SHOW_LINE_NUMBERS_KEY, '0');
+  } catch (err) {
+    console.warn('Failed to persist line-numbers preference:', err);
+  }
+}
+
+// Cursor & selection sync preference (defaults ON unless explicitly stored as '0').
+function isSyncSelectionEnabled() {
+  try { return localStorage.getItem(SYNC_SELECTION_KEY) !== '0'; }
+  catch { return true; }
+}
+function setSyncSelectionEnabled(on) {
+  syncSelectionEnabled = Boolean(on);
+  try {
+    if (syncSelectionEnabled) localStorage.removeItem(SYNC_SELECTION_KEY);
+    else                      localStorage.setItem(SYNC_SELECTION_KEY, '0');
+  } catch (err) {
+    console.warn('Failed to persist sync-selection preference:', err);
+  }
+}
+
+// Focus Preview width preference (persists custom centered width in px).
+function loadFocusPreviewWidth() {
+  try {
+    const raw = localStorage.getItem(FOCUS_PREVIEW_WIDTH_KEY);
+    if (!raw) return null;
+    const val = parseInt(raw, 10);
+    return Number.isFinite(val) && val >= MIN_FOCUS_PREVIEW_WIDTH ? val : null;
+  } catch {
+    return null;
+  }
+}
+function saveFocusPreviewWidth(px) {
+  try {
+    if (px === null) localStorage.removeItem(FOCUS_PREVIEW_WIDTH_KEY);
+    else             localStorage.setItem(FOCUS_PREVIEW_WIDTH_KEY, String(Math.round(px)));
+  } catch (err) {
+    console.warn('Failed to persist focus preview width:', err);
+  }
+}
+
 // DOM Element References
 const editor = document.getElementById('editor');
+const editorWrapper = document.getElementById('editor-wrapper');
+const editorGutter = document.getElementById('editor-gutter');
+const editorBackdrop = document.getElementById('editor-backdrop');
+const editorHighlights = document.getElementById('editor-highlights');
+const editorOptionsBtn = document.getElementById('editor-options-btn');
+const editorOptionsMenu = document.getElementById('editor-options-menu');
+const optLineNumbers = document.getElementById('opt-line-numbers');
+const previewPane = document.getElementById('preview-pane');
 const preview = document.getElementById('preview');
+const previewCursor = document.getElementById('preview-cursor');
+const previewResizeLeft = document.getElementById('preview-resize-left');
+const previewResizeRight = document.getElementById('preview-resize-right');
+const previewWidthBadge = document.getElementById('preview-width-badge');
 const dropZone = document.getElementById('drop-zone');
 const fileInput = document.getElementById('file-input');
 const branding = document.getElementById('branding');
@@ -155,12 +236,14 @@ document.addEventListener('click', (e) => {
   window.open(url.href, '_blank', 'noopener,noreferrer');
 });
 
-// Settings Modal (Step 29: opt-in PHP proxy)
+// Settings Modal (Step 29: opt-in PHP proxy; Step 51: cursor & selection sync)
 const menuSettings = document.getElementById('menu-settings');
 const settingsModal = document.getElementById('settings-modal');
 const settingsClose = document.getElementById('settings-close');
 const useProxyCheckbox = document.getElementById('setting-use-proxy');
 const proxyHelp = document.getElementById('proxy-help');
+const syncSelectionCheckbox = document.getElementById('setting-sync-selection');
+const syncSelectionHelp = document.getElementById('sync-selection-help');
 
 // URL Loading Indicator (Step 30)
 const urlLoadingInline = document.getElementById('url-loading-inline');
@@ -176,8 +259,13 @@ function renderMarkdown() {
     return;
   }
   preview.innerHTML = DOMPurify.sanitize(marked.parse(editor.value));
+  instrumentPreview();
+  rebuildEditorMirror();
+  scheduleCursorSync();
 }
 editor.addEventListener('input', () => {
+  editorSyncedSelStart = -1;
+  editorSyncedSelEnd = -1;
   renderMarkdown();
   if (currentFileName && editor.value === '') {
     currentFileName = null;
@@ -196,6 +284,872 @@ editor.addEventListener('input', () => {
   updateWelcomeState();
 });
 
+// Editor Mirror, Aligned Line Numbers, Active Line & Synced Selection Backdrop
+function findLineIndexAtPos(pos) {
+  let lo = 0;
+  let hi = editorLineStarts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (editorLineStarts[mid] <= pos) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return Math.max(0, hi);
+}
+
+function syncEditorBackdropWidth() {
+  if (!editorBackdrop || !editor) return;
+  const w = editor.clientWidth;
+  if (w > 0) {
+    editorBackdrop.style.width = w + 'px';
+  }
+}
+
+function syncEditorScroll() {
+  if (editorBackdrop) {
+    editorBackdrop.scrollTop = editor.scrollTop;
+    editorBackdrop.scrollLeft = editor.scrollLeft;
+  }
+  if (editorGutter) {
+    editorGutter.scrollTop = editor.scrollTop;
+  }
+}
+
+function populateEditorLineNode(lineEl, lineText, lineStart, isActive) {
+  lineEl.className = isActive ? 'ed-line active-line' : 'ed-line';
+  const lineEnd = lineStart + lineText.length;
+  const hasSyncSel = editorSyncedSelStart >= 0 &&
+    editorSyncedSelEnd > editorSyncedSelStart &&
+    editorSyncedSelEnd > lineStart &&
+    editorSyncedSelStart < lineEnd;
+
+  if (hasSyncSel) {
+    lineEl.textContent = '';
+    const selLo = Math.max(0, editorSyncedSelStart - lineStart);
+    const selHi = Math.min(lineText.length, editorSyncedSelEnd - lineStart);
+    if (selLo > 0) {
+      lineEl.appendChild(document.createTextNode(lineText.slice(0, selLo)));
+    }
+    const mark = document.createElement('mark');
+    mark.className = 'ed-sync-sel';
+    mark.textContent = lineText.slice(selLo, selHi) || '\u200b';
+    lineEl.appendChild(mark);
+    if (selHi < lineText.length) {
+      lineEl.appendChild(document.createTextNode(lineText.slice(selHi)));
+    }
+    return;
+  }
+
+  const hasCaretOnLine = editorCaretPos >= lineStart && editorCaretPos <= lineEnd;
+  if (hasCaretOnLine) {
+    lineEl.textContent = '';
+    const col = editorCaretPos - lineStart;
+    if (col > 0) {
+      lineEl.appendChild(document.createTextNode(lineText.slice(0, col)));
+    }
+    if (col < lineText.length) {
+      const span = document.createElement('span');
+      span.className = 'ed-caret-char';
+      span.textContent = lineText[col];
+      lineEl.appendChild(span);
+      if (col + 1 < lineText.length) {
+        lineEl.appendChild(document.createTextNode(lineText.slice(col + 1)));
+      }
+    } else {
+      const eol = document.createElement('span');
+      eol.className = 'ed-caret-eol';
+      eol.textContent = '\u200b';
+      lineEl.appendChild(eol);
+    }
+    return;
+  }
+
+  lineEl.textContent = lineText.length > 0 ? lineText : '\u200b';
+}
+
+function syncGutterHeights() {
+  if (!editorGutter || !editorHighlights || !lineNumbersEnabled) return;
+  const lineNodes = editorHighlights.children;
+  const gutterNodes = editorGutter.children;
+  const count = Math.min(lineNodes.length, gutterNodes.length);
+  if (count === 0) return;
+
+  // Batch DOM reads first to avoid layout thrashing.
+  const heights = new Array(count);
+  for (let i = 0; i < count; i++) {
+    heights[i] = lineNodes[i].getBoundingClientRect().height;
+  }
+  // Batch DOM writes second.
+  for (let i = 0; i < count; i++) {
+    gutterNodes[i].style.height = heights[i] + 'px';
+  }
+  syncEditorScroll();
+}
+
+function rebuildEditorMirror() {
+  if (!editorHighlights || !editorGutter) return;
+  syncEditorBackdropWidth();
+  const src = editor.value;
+  const lines = src.split('\n');
+  editorLineStarts = new Array(lines.length);
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    editorLineStarts[i] = offset;
+    offset += lines[i].length + 1;
+  }
+
+  const caretPos = typeof editor.selectionStart === 'number' ? editor.selectionStart : 0;
+  editorActiveLineIndex = findLineIndexAtPos(caretPos);
+  const showCaretOverlay = document.activeElement === editor &&
+    editor.selectionStart === editor.selectionEnd &&
+    editorSyncedSelStart < 0;
+  editorCaretPos = showCaretOverlay ? caretPos : -1;
+  editorCaretLineIndex = showCaretOverlay ? editorActiveLineIndex : -1;
+
+  const hlFrag = document.createDocumentFragment();
+  const gFrag = document.createDocumentFragment();
+  for (let i = 0; i < lines.length; i++) {
+    const isActive = i === editorActiveLineIndex;
+    const lineEl = document.createElement('div');
+    populateEditorLineNode(lineEl, lines[i], editorLineStarts[i], isActive);
+    hlFrag.appendChild(lineEl);
+
+    const gEl = document.createElement('div');
+    gEl.className = isActive ? 'gutter-line active-line' : 'gutter-line';
+    gEl.textContent = String(i + 1);
+    gFrag.appendChild(gEl);
+  }
+
+  editorHighlights.textContent = '';
+  editorHighlights.appendChild(hlFrag);
+  editorGutter.textContent = '';
+  editorGutter.appendChild(gFrag);
+
+  syncGutterHeights();
+  syncEditorScroll();
+}
+
+function updateActiveEditorLine() {
+  if (!editorHighlights || !editorGutter) return;
+  const caretPos = typeof editor.selectionStart === 'number' ? editor.selectionStart : 0;
+  const nextIndex = findLineIndexAtPos(caretPos);
+
+  if (nextIndex !== editorActiveLineIndex) {
+    const prevHl = editorHighlights.children[editorActiveLineIndex];
+    const nextHl = editorHighlights.children[nextIndex];
+    if (prevHl) prevHl.classList.remove('active-line');
+    if (nextHl) nextHl.classList.add('active-line');
+
+    const prevG = editorGutter.children[editorActiveLineIndex];
+    const nextG = editorGutter.children[nextIndex];
+    if (prevG) prevG.classList.remove('active-line');
+    if (nextG) nextG.classList.add('active-line');
+
+    editorActiveLineIndex = nextIndex;
+  }
+
+  // Update the opaque-bar + translucent next-character caret overlay in O(1)
+  // by re-populating only the previous and current caret lines when needed.
+  const showCaretOverlay = document.activeElement === editor &&
+    editor.selectionStart === editor.selectionEnd &&
+    editorSyncedSelStart < 0;
+  const nextCaretPos = showCaretOverlay ? caretPos : -1;
+  const nextCaretLine = showCaretOverlay ? nextIndex : -1;
+
+  if (nextCaretPos !== editorCaretPos || nextCaretLine !== editorCaretLineIndex) {
+    const prevCaretLine = editorCaretLineIndex;
+    editorCaretPos = nextCaretPos;
+    editorCaretLineIndex = nextCaretLine;
+
+    const lines = editor.value.split('\n');
+    if (prevCaretLine >= 0 && prevCaretLine < lines.length && prevCaretLine !== nextCaretLine) {
+      const prevEl = editorHighlights.children[prevCaretLine];
+      if (prevEl) {
+        populateEditorLineNode(prevEl, lines[prevCaretLine], editorLineStarts[prevCaretLine], prevCaretLine === editorActiveLineIndex);
+      }
+    }
+    if (nextCaretLine >= 0 && nextCaretLine < lines.length) {
+      const nextEl = editorHighlights.children[nextCaretLine];
+      if (nextEl) {
+        populateEditorLineNode(nextEl, lines[nextCaretLine], editorLineStarts[nextCaretLine], nextCaretLine === editorActiveLineIndex);
+      }
+    }
+  }
+}
+
+function setEditorSyncedSelection(srcStart, srcEnd) {
+  const len = editor.value.length;
+  const lo = Math.max(0, Math.min(srcStart, len));
+  const hi = Math.max(lo, Math.min(srcEnd, len));
+  if (lo === editorSyncedSelStart && hi === editorSyncedSelEnd) return;
+
+  const prevStart = editorSyncedSelStart;
+  const prevEnd = editorSyncedSelEnd;
+  editorSyncedSelStart = lo;
+  editorSyncedSelEnd = hi;
+
+  const lines = editor.value.split('\n');
+  const dirtyLines = new Set();
+  if (prevStart >= 0 && prevEnd > prevStart) {
+    const pLo = findLineIndexAtPos(prevStart);
+    const pHi = findLineIndexAtPos(Math.max(prevStart, prevEnd - 1));
+    for (let i = pLo; i <= pHi; i++) dirtyLines.add(i);
+  }
+  if (hi > lo) {
+    const nLo = findLineIndexAtPos(lo);
+    const nHi = findLineIndexAtPos(Math.max(lo, hi - 1));
+    for (let i = nLo; i <= nHi; i++) dirtyLines.add(i);
+  }
+
+  dirtyLines.forEach((idx) => {
+    const lineEl = editorHighlights.children[idx];
+    if (lineEl && idx < lines.length) {
+      populateEditorLineNode(lineEl, lines[idx], editorLineStarts[idx], idx === editorActiveLineIndex);
+    }
+  });
+}
+
+function clearEditorSyncedSelection() {
+  if (editorSyncedSelStart < 0 && editorSyncedSelEnd < 0) return;
+  setEditorSyncedSelection(-1, -1);
+  editorSyncedSelStart = -1;
+  editorSyncedSelEnd = -1;
+}
+
+function applyLineNumbersState() {
+  if (!editorWrapper) return;
+  editorWrapper.classList.toggle('no-line-numbers', !lineNumbersEnabled);
+  if (optLineNumbers) optLineNumbers.checked = lineNumbersEnabled;
+  requestAnimationFrame(() => {
+    syncEditorBackdropWidth();
+    syncGutterHeights();
+    scheduleCursorSync();
+  });
+}
+
+// Source-to-Preview Mapping Engine (character-level with block fallback)
+function skipMarkdownLinkUrl(src, pos) {
+  if (src[pos] === ']' && src[pos + 1] === '(') {
+    let depth = 1;
+    let p = pos + 2;
+    while (p < src.length && depth > 0 && src[p] !== '\n') {
+      if (src[p] === '\\') { p += 2; continue; }
+      if (src[p] === '(') depth++;
+      else if (src[p] === ')') depth--;
+      p++;
+    }
+    if (depth === 0) return p;
+  }
+  return pos;
+}
+
+function matchTextNodeFuzzy(src, txt, startIdx, windowEnd) {
+  const len = txt.length;
+  const charMap = new Int32Array(len + 1);
+  let firstNonWs = 0;
+  while (firstNonWs < len && /\s/.test(txt[firstNonWs])) firstNonWs++;
+  if (firstNonWs >= len) return null;
+
+  const anchorChar = txt[firstNonWs];
+  let searchFrom = startIdx;
+  const maxAnchorAttempts = 12;
+
+  for (let attempt = 0; attempt < maxAnchorAttempts; attempt++) {
+    const anchorPos = src.indexOf(anchorChar, searchFrom);
+    if (anchorPos === -1 || anchorPos >= windowEnd) return null;
+
+    let p = anchorPos;
+    let matched = 0;
+    let nonWsTotal = 0;
+    for (let k = 0; k < firstNonWs; k++) charMap[k] = anchorPos;
+
+    let ok = true;
+    for (let i = firstNonWs; i < len; i++) {
+      const ch = txt[i];
+      if (/\s/.test(ch)) {
+        charMap[i] = p;
+        while (p < windowEnd && (/\s/.test(src[p]) || src[p] === '>')) {
+          p++;
+        }
+        continue;
+      }
+      nonWsTotal++;
+      let found = -1;
+      const localLimit = Math.min(windowEnd, p + 32);
+      for (let q = p; q < localLimit; q++) {
+        if (src[q] === ']' && src[q + 1] === '(') {
+          q = skipMarkdownLinkUrl(src, q) - 1;
+          continue;
+        }
+        if (src[q] === '\\' && q + 1 < localLimit && src[q + 1] === ch) {
+          found = q + 1;
+          break;
+        }
+        if (src[q] === ch) {
+          found = q;
+          break;
+        }
+      }
+      if (found >= 0) {
+        charMap[i] = found;
+        p = found + 1;
+        matched++;
+      } else {
+        charMap[i] = p;
+        if (matched === 0) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    charMap[len] = p;
+    if (ok && nonWsTotal > 0 && matched / nonWsTotal >= 0.65) {
+      return { start: charMap[firstNonWs], end: p, charMap };
+    }
+    searchFrom = anchorPos + 1;
+  }
+  return null;
+}
+
+function instrumentPreview() {
+  mappedTextNodes = [];
+  if (!preview) return;
+  const src = editor.value;
+  const srcLen = src.length;
+  let srcIdx = 0;
+
+  const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT, null);
+  let node;
+  while ((node = walker.nextNode())) {
+    const txt = node.nodeValue;
+    if (!txt) continue;
+    const inPre = Boolean(node.parentElement && node.parentElement.closest('pre'));
+    if (!inPre && /^\s+$/.test(txt)) continue;
+
+    // Skip past an immediately following Markdown link destination ](...)
+    srcIdx = skipMarkdownLinkUrl(src, srcIdx);
+
+    const windowEnd = Math.min(srcLen, srcIdx + Math.max(600, txt.length * 4));
+    const litIdx = src.indexOf(txt, srcIdx);
+
+    if (litIdx !== -1 && litIdx < windowEnd) {
+      node.__srcStart = litIdx;
+      node.__srcEnd = litIdx + txt.length;
+      node.__charMap = null;
+      srcIdx = skipMarkdownLinkUrl(src, node.__srcEnd);
+      mappedTextNodes.push(node);
+      continue;
+    }
+
+    // Handle trailing newline inside <pre><code> blocks (marked appends '\n').
+    if (inPre && txt.endsWith('\n')) {
+      const trimmed = txt.slice(0, -1);
+      const trimIdx = trimmed.length > 0 ? src.indexOf(trimmed, srcIdx) : -1;
+      if (trimIdx !== -1 && trimIdx < windowEnd) {
+        node.__srcStart = trimIdx;
+        node.__srcEnd = trimIdx + trimmed.length;
+        node.__charMap = null;
+        srcIdx = node.__srcEnd;
+        mappedTextNodes.push(node);
+        continue;
+      }
+    }
+
+    const fuzzy = matchTextNodeFuzzy(src, txt, srcIdx, windowEnd);
+    if (fuzzy) {
+      node.__srcStart = fuzzy.start;
+      node.__srcEnd = fuzzy.end;
+      node.__charMap = fuzzy.charMap;
+      srcIdx = skipMarkdownLinkUrl(src, fuzzy.end);
+      mappedTextNodes.push(node);
+    } else {
+      node.__srcStart = -1;
+      node.__srcEnd = -1;
+      node.__charMap = null;
+    }
+  }
+
+  // Block-level instrumentation for fallback matching.
+  const blocks = preview.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, td, th, dt, dd');
+  blocks.forEach((el) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    let tn;
+    while ((tn = tw.nextNode())) {
+      if (typeof tn.__srcStart === 'number' && tn.__srcStart >= 0) {
+        if (tn.__srcStart < lo) lo = tn.__srcStart;
+        if (tn.__srcEnd > hi) hi = tn.__srcEnd;
+      }
+    }
+    el.__blockSrcStart = lo === Infinity ? -1 : lo;
+    el.__blockSrcEnd = hi === -Infinity ? -1 : hi;
+  });
+}
+
+function renderedOffsetToSource(node, offset) {
+  const txtLen = node.nodeValue ? node.nodeValue.length : 0;
+  const clamped = Math.max(0, Math.min(offset, txtLen));
+  if (node.__charMap) {
+    return node.__charMap[clamped];
+  }
+  return Math.min(node.__srcEnd, node.__srcStart + clamped);
+}
+
+function sourceOffsetInNode(node, srcPos) {
+  const txtLen = node.nodeValue ? node.nodeValue.length : 0;
+  if (node.__charMap) {
+    const map = node.__charMap;
+    for (let i = 0; i <= txtLen; i++) {
+      if (map[i] >= srcPos) return i;
+    }
+    return txtLen;
+  }
+  return Math.max(0, Math.min(txtLen, srcPos - node.__srcStart));
+}
+
+function sourceOffsetToRendered(srcPos) {
+  if (mappedTextNodes.length === 0) return null;
+
+  // 1. Exact containment inside a mapped text node.
+  for (let i = 0; i < mappedTextNodes.length; i++) {
+    const n = mappedTextNodes[i];
+    if (srcPos >= n.__srcStart && srcPos <= n.__srcEnd) {
+      return { node: n, offset: sourceOffsetInNode(n, srcPos) };
+    }
+  }
+
+  // 2. Snap to nearest rendered text edge on the same source line first.
+  const lineIdx = findLineIndexAtPos(srcPos);
+  const lineStart = editorLineStarts[lineIdx] || 0;
+  const lineEnd = lineIdx + 1 < editorLineStarts.length
+    ? editorLineStarts[lineIdx + 1] - 1
+    : editor.value.length;
+
+  let sameLineAfter = null;
+  let sameLineBefore = null;
+  for (let i = 0; i < mappedTextNodes.length; i++) {
+    const n = mappedTextNodes[i];
+    if (n.__srcStart >= srcPos && n.__srcStart <= lineEnd) {
+      sameLineAfter = n;
+      break;
+    }
+    if (n.__srcEnd <= srcPos && n.__srcEnd >= lineStart) {
+      sameLineBefore = n;
+    }
+  }
+  if (sameLineAfter) return { node: sameLineAfter, offset: 0 };
+  if (sameLineBefore) return { node: sameLineBefore, offset: sameLineBefore.nodeValue.length };
+
+  // 3. Nearest rendered text edge across the document.
+  let bestNode = mappedTextNodes[0];
+  let bestOffset = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < mappedTextNodes.length; i++) {
+    const n = mappedTextNodes[i];
+    const dStart = Math.abs(n.__srcStart - srcPos);
+    if (dStart < bestDist) {
+      bestDist = dStart;
+      bestNode = n;
+      bestOffset = 0;
+    }
+    const dEnd = Math.abs(n.__srcEnd - srcPos);
+    if (dEnd < bestDist) {
+      bestDist = dEnd;
+      bestNode = n;
+      bestOffset = n.nodeValue.length;
+    }
+  }
+  return { node: bestNode, offset: bestOffset };
+}
+
+function clearPreviewHighlight() {
+  if (typeof CSS !== 'undefined' && CSS.highlights) {
+    CSS.highlights.delete('sync-selection');
+  }
+}
+
+function hidePreviewCursor() {
+  if (previewCursor) {
+    previewCursor.classList.add('hidden');
+    previewCursor.classList.remove('focused');
+  }
+}
+
+function measureCaretRectInPreview(node, offset) {
+  const txt = node.nodeValue || '';
+  const txtLen = txt.length;
+  const clamped = Math.max(0, Math.min(offset, txtLen));
+  const range = document.createRange();
+
+  // Primary: measure the single character immediately to the right of the cursor
+  // so the opaque left bar sits at the insertion edge and the translucent block
+  // covers that following character cleanly.
+  if (clamped < txtLen && txt[clamped] !== '\n') {
+    range.setStart(node, clamped);
+    range.setEnd(node, clamped + 1);
+    const charRects = range.getClientRects();
+    if (charRects.length > 0 && charRects[0].height > 0) {
+      const r = charRects[0];
+      return { left: r.left, top: r.top, height: r.height, bottom: r.bottom, width: r.width };
+    }
+  }
+
+  // End-of-node: check if the next mapped text node starts on the same visual line
+  // (e.g., cursor sitting immediately before an inline <strong>, <em>, <code>, or <a>).
+  const collapsed = document.createRange();
+  collapsed.setStart(node, clamped);
+  collapsed.setEnd(node, clamped);
+  let baseRect = null;
+  let cRects = collapsed.getClientRects();
+  if (cRects.length > 0 && cRects[0].height > 0) {
+    baseRect = { left: cRects[0].left, top: cRects[0].top, height: cRects[0].height, bottom: cRects[0].bottom, width: 0 };
+  } else if (clamped > 0) {
+    range.setStart(node, clamped - 1);
+    range.setEnd(node, clamped);
+    cRects = range.getClientRects();
+    if (cRects.length > 0 && cRects[cRects.length - 1].height > 0) {
+      const r = cRects[cRects.length - 1];
+      baseRect = { left: r.right, top: r.top, height: r.height, bottom: r.bottom, width: 0 };
+    }
+  }
+
+  if (clamped >= txtLen) {
+    const nodeIdx = mappedTextNodes.indexOf(node);
+    if (nodeIdx >= 0 && nodeIdx + 1 < mappedTextNodes.length) {
+      const nextNode = mappedTextNodes[nodeIdx + 1];
+      const nextTxt = nextNode.nodeValue || '';
+      if (nextTxt.length > 0 && nextTxt[0] !== '\n') {
+        range.setStart(nextNode, 0);
+        range.setEnd(nextNode, 1);
+        const nr = range.getClientRects();
+        if (nr.length > 0 && nr[0].height > 0) {
+          const r = nr[0];
+          const sameLine = !baseRect ||
+            (Math.abs(r.top - baseRect.top) < Math.max(baseRect.height, r.height) * 0.65 &&
+             r.left >= baseRect.left - 3);
+          if (sameLine) {
+            return { left: r.left, top: r.top, height: r.height, bottom: r.bottom, width: r.width };
+          }
+        }
+      }
+    }
+  }
+
+  return baseRect;
+}
+
+function updatePreviewCursor() {
+  if (!previewCursor || !previewPane || !preview) return;
+  const inSplitView = !isMobile && focusedPane === null;
+  if (!syncSelectionEnabled || !inSplitView || editor.value.length === 0 || mappedTextNodes.length === 0) {
+    hidePreviewCursor();
+    return;
+  }
+  if (editor.selectionStart !== editor.selectionEnd) {
+    hidePreviewCursor();
+    return;
+  }
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0 && !sel.isCollapsed && preview.contains(sel.anchorNode)) {
+    hidePreviewCursor();
+    return;
+  }
+
+  const target = sourceOffsetToRendered(editor.selectionStart || 0);
+  if (!target) {
+    hidePreviewCursor();
+    return;
+  }
+  const rect = measureCaretRectInPreview(target.node, target.offset);
+  if (!rect) {
+    hidePreviewCursor();
+    return;
+  }
+
+  const previewRect = preview.getBoundingClientRect();
+  if (rect.bottom < previewRect.top || rect.top > previewRect.bottom) {
+    hidePreviewCursor();
+    return;
+  }
+
+  const paneRect = previewPane.getBoundingClientRect();
+  const charW = rect.width > 0 ? Math.max(4, Math.round(rect.width)) : 0;
+  // Place the 2.5px opaque left bar immediately before the following character
+  // so the translucent block covers the character without obscuring its left edge.
+  const barOffset = charW > 0 ? 2 : 0;
+  const x = Math.max(0, Math.round(rect.left - paneRect.left - barOffset));
+  const y = Math.round(rect.top - paneRect.top);
+  const h = Math.max(16, Math.round(rect.height));
+
+  previewCursor.style.transform = 'translate3d(' + x + 'px, ' + y + 'px, 0)';
+  previewCursor.style.width = charW + 'px';
+  previewCursor.style.height = h + 'px';
+  previewCursor.classList.remove('hidden');
+  previewCursor.classList.toggle('focused', document.activeElement === editor);
+}
+
+function highlightPreviewRange(srcStart, srcEnd) {
+  if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
+  const ranges = [];
+  for (let i = 0; i < mappedTextNodes.length; i++) {
+    const n = mappedTextNodes[i];
+    if (n.__srcEnd <= srcStart || n.__srcStart >= srcEnd) continue;
+    const lo = sourceOffsetInNode(n, Math.max(srcStart, n.__srcStart));
+    const hi = sourceOffsetInNode(n, Math.min(srcEnd, n.__srcEnd));
+    if (hi > lo) {
+      const r = document.createRange();
+      r.setStart(n, lo);
+      r.setEnd(n, hi);
+      ranges.push(r);
+    }
+  }
+  if (ranges.length > 0) {
+    CSS.highlights.set('sync-selection', new Highlight(...ranges));
+    return;
+  }
+
+  // Block-level fallback when selection covers syntax/unmapped regions.
+  const blocks = preview.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, td, th, dt, dd');
+  const blockRanges = [];
+  blocks.forEach((el) => {
+    if (typeof el.__blockSrcStart !== 'number' || el.__blockSrcStart < 0) return;
+    if (el.__blockSrcEnd <= srcStart || el.__blockSrcStart >= srcEnd) return;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    blockRanges.push(r);
+  });
+  if (blockRanges.length > 0) {
+    CSS.highlights.set('sync-selection', new Highlight(...blockRanges));
+  } else {
+    clearPreviewHighlight();
+  }
+}
+
+function syncFromPreviewSelection(sel) {
+  const range = sel.getRangeAt(0);
+  let minSrc = Infinity;
+  let maxSrc = -Infinity;
+
+  for (let i = 0; i < mappedTextNodes.length; i++) {
+    const n = mappedTextNodes[i];
+    if (!range.intersectsNode(n)) continue;
+    const startOff = n === range.startContainer ? range.startOffset : 0;
+    const endOff = n === range.endContainer ? range.endOffset : n.nodeValue.length;
+    if (endOff <= startOff) continue;
+    const sLo = renderedOffsetToSource(n, startOff);
+    const sHi = renderedOffsetToSource(n, endOff);
+    if (sLo < minSrc) minSrc = sLo;
+    if (sHi > maxSrc) maxSrc = sHi;
+  }
+
+  // Block-level fallback if selection spans elements without mapped text intersections.
+  if (minSrc === Infinity || maxSrc <= minSrc) {
+    const anchorEl = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+    const block = anchorEl ? anchorEl.closest('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre, tr, td, th, dt, dd') : null;
+    if (block && typeof block.__blockSrcStart === 'number' && block.__blockSrcStart >= 0) {
+      minSrc = block.__blockSrcStart;
+      maxSrc = block.__blockSrcEnd;
+    }
+  }
+
+  if (minSrc < Infinity && maxSrc > minSrc) {
+    setEditorSyncedSelection(minSrc, maxSrc);
+  } else {
+    clearEditorSyncedSelection();
+  }
+}
+
+function runCursorAndSelectionSync() {
+  cursorSyncRaf = null;
+  updateActiveEditorLine();
+
+  if (!syncSelectionEnabled) {
+    clearPreviewHighlight();
+    clearEditorSyncedSelection();
+    hidePreviewCursor();
+    return;
+  }
+
+  const sel = window.getSelection();
+  const hasPreviewSelection = Boolean(
+    sel &&
+    sel.rangeCount > 0 &&
+    !sel.isCollapsed &&
+    document.activeElement !== editor &&
+    (preview.contains(sel.anchorNode) || preview.contains(sel.focusNode))
+  );
+
+  if (hasPreviewSelection) {
+    clearPreviewHighlight();
+    hidePreviewCursor();
+    syncFromPreviewSelection(sel);
+    return;
+  }
+
+  clearEditorSyncedSelection();
+
+  if (editor.selectionStart !== editor.selectionEnd) {
+    hidePreviewCursor();
+    highlightPreviewRange(editor.selectionStart, editor.selectionEnd);
+  } else {
+    clearPreviewHighlight();
+    updatePreviewCursor();
+  }
+}
+
+function scheduleCursorSync() {
+  if (cursorSyncRaf !== null) return;
+  cursorSyncRaf = requestAnimationFrame(runCursorAndSelectionSync);
+}
+
+['keydown', 'keyup', 'click', 'mouseup', 'select', 'focus', 'blur'].forEach((evt) => {
+  editor.addEventListener(evt, scheduleCursorSync);
+});
+
+editor.addEventListener('mousedown', () => {
+  clearEditorSyncedSelection();
+});
+
+document.addEventListener('selectionchange', scheduleCursorSync);
+
+if (typeof ResizeObserver !== 'undefined' && editor) {
+  const editorResizeObserver = new ResizeObserver(() => {
+    syncEditorBackdropWidth();
+    syncGutterHeights();
+    scheduleCursorSync();
+  });
+  editorResizeObserver.observe(editor);
+}
+
+// Editor Display Options Popover Controls
+function closeEditorOptionsMenu() {
+  if (editorOptionsMenu) editorOptionsMenu.classList.remove('active');
+}
+
+if (editorOptionsBtn && editorOptionsMenu) {
+  editorOptionsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    menuDropdown.classList.remove('active');
+    const isOpen = editorOptionsMenu.classList.contains('active');
+    if (isOpen) {
+      closeEditorOptionsMenu();
+      return;
+    }
+    const rect = editorOptionsBtn.getBoundingClientRect();
+    const menuWidth = 185;
+    const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth));
+    editorOptionsMenu.style.top = Math.round(rect.bottom + 6) + 'px';
+    editorOptionsMenu.style.left = Math.round(left) + 'px';
+    if (optLineNumbers) optLineNumbers.checked = lineNumbersEnabled;
+    editorOptionsMenu.classList.add('active');
+  });
+
+  editorOptionsMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+}
+
+if (optLineNumbers) {
+  optLineNumbers.addEventListener('change', () => {
+    setLineNumbersEnabled(optLineNumbers.checked);
+    applyLineNumbersState();
+  });
+}
+
+// Focus Preview Symmetrical Drag-Resize (Option 1)
+function applyFocusPreviewWidth(px) {
+  const maxAvail = workspace ? workspace.clientWidth : window.innerWidth;
+  const minW = Math.min(MIN_FOCUS_PREVIEW_WIDTH, maxAvail);
+  const clamped = Math.round(Math.max(minW, Math.min(maxAvail, px)));
+  document.documentElement.style.setProperty('--focus-preview-max-width', clamped + 'px');
+  return clamped;
+}
+
+function showPreviewWidthBadge(label, autoHideMs) {
+  if (!previewWidthBadge) return;
+  if (badgeHideTimer) {
+    clearTimeout(badgeHideTimer);
+    badgeHideTimer = null;
+  }
+  previewWidthBadge.textContent = label;
+  previewWidthBadge.classList.remove('hidden');
+  if (autoHideMs > 0) {
+    badgeHideTimer = setTimeout(() => {
+      previewWidthBadge.classList.add('hidden');
+      badgeHideTimer = null;
+    }, autoHideMs);
+  }
+}
+
+function hidePreviewWidthBadge() {
+  if (!previewWidthBadge) return;
+  if (badgeHideTimer) {
+    clearTimeout(badgeHideTimer);
+    badgeHideTimer = null;
+  }
+  previewWidthBadge.classList.add('hidden');
+}
+
+function attachPreviewResizeHandle(handle, side) {
+  if (!handle || !previewPane) return;
+  let dragging = false;
+  let startX = 0;
+  let startWidth = DEFAULT_FOCUS_PREVIEW_WIDTH;
+  let lastWidth = DEFAULT_FOCUS_PREVIEW_WIDTH;
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (isMobile || focusedPane !== 'preview' || e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startWidth = previewPane.getBoundingClientRect().width;
+    lastWidth = startWidth;
+    handle.classList.add('dragging');
+    document.body.classList.add('preview-resizing');
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+    showPreviewWidthBadge(Math.round(startWidth) + 'px', 0);
+  });
+
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const rawWidth = side === 'right' ? startWidth + (2 * dx) : startWidth - (2 * dx);
+    lastWidth = applyFocusPreviewWidth(rawWidth);
+    const maxAvail = workspace ? workspace.clientWidth : window.innerWidth;
+    const label = lastWidth >= maxAvail ? lastWidth + 'px (full)' : lastWidth + 'px';
+    showPreviewWidthBadge(label, 0);
+  });
+
+  function finishDrag(e) {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    document.body.classList.remove('preview-resizing');
+    try { handle.releasePointerCapture(e.pointerId); } catch {}
+    saveFocusPreviewWidth(lastWidth);
+    hidePreviewWidthBadge();
+  }
+
+  handle.addEventListener('pointerup', finishDrag);
+  handle.addEventListener('pointercancel', finishDrag);
+
+  handle.addEventListener('dblclick', (e) => {
+    if (isMobile || focusedPane !== 'preview') return;
+    e.preventDefault();
+    const resetW = applyFocusPreviewWidth(DEFAULT_FOCUS_PREVIEW_WIDTH);
+    saveFocusPreviewWidth(null);
+    showPreviewWidthBadge(resetW + 'px (default)', 1000);
+  });
+}
+
+attachPreviewResizeHandle(previewResizeLeft, 'left');
+attachPreviewResizeHandle(previewResizeRight, 'right');
+
 // Scroll Sync Engine
 function syncScroll(source, target) {
   if (!scrollSyncLocked) return;
@@ -206,11 +1160,21 @@ function syncScroll(source, target) {
   isScrollSyncing = true;
   const ratio = source.scrollTop / sourceMax;
   target.scrollTop = ratio * targetMax;
-  requestAnimationFrame(() => { isScrollSyncing = false; });
+  requestAnimationFrame(() => {
+    isScrollSyncing = false;
+    scheduleCursorSync();
+  });
 }
 
-editor.addEventListener('scroll', () => syncScroll(editor, preview));
-preview.addEventListener('scroll', () => syncScroll(preview, editor));
+editor.addEventListener('scroll', () => {
+  syncEditorScroll();
+  syncScroll(editor, preview);
+  scheduleCursorSync();
+});
+preview.addEventListener('scroll', () => {
+  syncScroll(preview, editor);
+  scheduleCursorSync();
+});
 
 // Theme Engine
 const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -302,6 +1266,10 @@ menuSaveAs.addEventListener('click', (e) => {
 window.addEventListener('click', (e) => {
   if (!menuBtn.contains(e.target)) {
     menuDropdown.classList.remove('active');
+  }
+  if (editorOptionsMenu && editorOptionsBtn &&
+      !editorOptionsMenu.contains(e.target) && !editorOptionsBtn.contains(e.target)) {
+    closeEditorOptionsMenu();
   }
 });
 
@@ -407,27 +1375,35 @@ document.addEventListener('click', (e) => {
   openDocsModal(a.getAttribute('data-doc'));
 });
 
-// Escape key closes the docs modal when open.
+// Escape key closes open modals/popovers.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && docsModal.classList.contains('active')) {
-    closeDocsModal();
+  if (e.key === 'Escape') {
+    if (docsModal.classList.contains('active')) closeDocsModal();
+    if (editorOptionsMenu && editorOptionsMenu.classList.contains('active')) closeEditorOptionsMenu();
   }
 });
 
-// Settings Modal Controls (Step 29: opt-in PHP proxy)
+// Settings Modal Controls (Step 29: opt-in PHP proxy; Step 51: cursor & selection sync)
 function openSettings() {
-  // Sync checkbox from persisted state on open.
+  // Sync checkboxes from persisted state on open.
   useProxyCheckbox.checked = isProxyEnabled();
+  if (syncSelectionCheckbox) syncSelectionCheckbox.checked = isSyncSelectionEnabled();
   // First-time disclosure: open the expandable help so the user sees
   // why the toggle exists and what it costs. Subsequent opens: collapsed.
   let helpSeen = false;
   try { helpSeen = localStorage.getItem(PROXY_HELP_SEEN_KEY) === '1'; } catch {}
   if (proxyHelp) proxyHelp.open = !helpSeen;
+  let syncHelpSeen = false;
+  try { syncHelpSeen = localStorage.getItem(SYNC_HELP_SEEN_KEY) === '1'; } catch {}
+  if (syncSelectionHelp) syncSelectionHelp.open = !syncHelpSeen;
   settingsModal.classList.add('active');
 }
 function closeSettings() {
   if (proxyHelp && proxyHelp.open) {
     try { localStorage.setItem(PROXY_HELP_SEEN_KEY, '1'); } catch {}
+  }
+  if (syncSelectionHelp && syncSelectionHelp.open) {
+    try { localStorage.setItem(SYNC_HELP_SEEN_KEY, '1'); } catch {}
   }
   settingsModal.classList.remove('active');
 }
@@ -443,6 +1419,13 @@ settingsClose.addEventListener('click', closeSettings);
 useProxyCheckbox.addEventListener('change', () => {
   setProxyEnabled(useProxyCheckbox.checked);
 });
+
+if (syncSelectionCheckbox) {
+  syncSelectionCheckbox.addEventListener('change', () => {
+    setSyncSelectionEnabled(syncSelectionCheckbox.checked);
+    scheduleCursorSync();
+  });
+}
 
 // Format Picker Controls
 let pendingFormat = null;
@@ -567,7 +1550,7 @@ li     { display: list-item; }
 ul ul, ol ol, ul ol, ol ul { margin-top: 0; margin-bottom: 0; }
 table  { border-collapse: collapse; }
 th, td { border: 1px solid #cccccc; padding: 1px; vertical-align: top; }
-a      { color: -webkit-link; text-decoration: underline; }
+a      { color: #0073aa; text-decoration: underline; }
 img    { max-width: 100%; }
 hr     { border: none; border-top: 1px solid #cccccc; margin: 1em 0; }
 dl, dd { margin: 0; }
@@ -577,6 +1560,7 @@ pre code { display: block; padding: 0; background-color: transparent; }
 pre    { padding: 16px; background-color: #f1f3f5; border-radius: 6px; overflow-x: auto; }
 a[href^="http://"]::after, a[href^="https://"]::after { content: " \\2197"; margin-left: 0.15em; font-size: 0.85em; opacity: 0.6; }
 @media (prefers-color-scheme: dark) {
+  a { color: #4db8ff; }
   code, pre { background-color: #2d2d2d; }
 }
 `.trim();
@@ -1118,6 +2102,12 @@ function setFocusedPane(panel) {
       focusPreviewBtn.title = panel === 'editor' ? 'Switch to Preview' : 'Switch to Edit';
     }
   }
+  closeEditorOptionsMenu();
+  requestAnimationFrame(() => {
+    syncEditorBackdropWidth();
+    syncGutterHeights();
+    scheduleCursorSync();
+  });
 }
 
 // Welcome State (v15.3): toggles welcome screen and address-bar visibility.
@@ -1460,6 +2450,14 @@ function hideRestoreBanner() {
 
 // Startup: Restore Session + Handle + Banner
 (async function init() {
+  lineNumbersEnabled = isLineNumbersEnabled();
+  syncSelectionEnabled = isSyncSelectionEnabled();
+  const savedPreviewWidth = loadFocusPreviewWidth();
+  if (savedPreviewWidth !== null) {
+    applyFocusPreviewWidth(savedPreviewWidth);
+  }
+  applyLineNumbersState();
+
   let sessionSnap = readSnapshot(sessionStorage, SESSION_KEY);
 
   if (sessionSnap && typeof sessionSnap.content === 'string') {
@@ -1468,6 +2466,8 @@ function hideRestoreBanner() {
     currentFileLastModified = sessionSnap.fileLastModified || null;
     renderMarkdown();
     updateAddressBar();
+  } else {
+    rebuildEditorMirror();
   }
 
   if (sessionSnap) {
@@ -1482,6 +2482,7 @@ function hideRestoreBanner() {
   }
 
   updateWelcomeState();
+  scheduleCursorSync();
 })();
 
 // Mobile viewport handling (v15.3): debounced resize listener
@@ -1496,5 +2497,8 @@ window.addEventListener('resize', () => {
       }
       updateWelcomeState();
     }
+    syncEditorBackdropWidth();
+    syncGutterHeights();
+    scheduleCursorSync();
   }, 100);
 });
