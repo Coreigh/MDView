@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https: file:; connect-src 'self' https: http:; base-uri 'none'; form-action 'none'; object-src 'none';">
+  <title>Local Markdown Preview</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script src="vendor/marked/marked.min.js"></script>
+  <script src="vendor/DOMPurify/purify.min.js"></script>
+  <link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+
+  <div id="toolbar">
+    <div id="branding"
+         data-icon-source="font-awesome"
+         data-icon-version="7.3.1"
+         data-icon-license="CC-BY-4.0"
+         data-icon-credit="Icons by Font Awesome (https://fontawesome.com)"
+         data-icon-license-url="https://creativecommons.org/licenses/by/4.0/">
+      <svg class="icon branding-icon" viewBox="0 0 640 512" aria-hidden="true"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="currentColor" d="M593.8 59.1l-547.6 0C20.7 59.1 0 79.8 0 105.2L0 406.7c0 25.5 20.7 46.2 46.2 46.2l547.7 0c25.5 0 46.2-20.7 46.1-46.1l0-301.6c0-25.4-20.7-46.1-46.2-46.1zM338.5 360.6l-61.5 0 0-120-61.5 76.9-61.5-76.9 0 120-61.7 0 0-209.2 61.5 0 61.5 76.9 61.5-76.9 61.5 0 0 209.2 .2 0zm135.3 3.1l-92.3-107.7 61.5 0 0-104.6 61.5 0 0 104.6 61.5 0-92.2 107.7z"/></svg>
+      <span id="guidelink">Guide</span>
+    </div>
+
+    <div id="drop-zone">
+      <p>Drag and drop a <strong>.md</strong> or <strong>.txt</strong> file, or a direct link to a markdown file, here, or</p>
+      <label for="file-input" class="browse-btn">Browse Files</label>
+      <input type="file" id="file-input" accept=".md,.txt,text/markdown,text/plain">
+      <div id="url-loading-inline" class="hidden">
+        <svg class="spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="40 60" stroke-linecap="round" opacity="0.25"/><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="15 85" stroke-dashoffset="-25"/></svg>
+        <span id="url-loading-inline-label">Loading...</span>
+      </div>
+    </div>
+
+    <!-- Mobile toolbar spacer (v15.3 post-load UX): visible only at <800px.
+         Pushes the hamburger menu right after the drop-zone is hidden by
+         content-loaded welcome state. Future: replace with mobile-specific
+         toolbar controls. -->
+    <div id="mobile-toolbar-spacer"></div>
+
+    <div id="toolbar-right" title="Menu">
+      <svg class="icon" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg>
+      <div id="menu-dropdown">
+        <div id="menu-open" class="menu-item"><svg class="icon" viewBox="0 0 576 512" aria-hidden="true"><path fill="currentColor" d="M88.7 223.8L0 375.8 0 96C0 60.7 28.7 32 64 32l117.5 0c17 0 33.3 6.7 45.3 18.7l26.5 26.5c12 12 28.3 18.7 45.3 18.7L416 96c35.3 0 64 28.7 64 64l0 32-336 0c-22.8 0-43.8 12.1-55.3 31.8zm27.6 16.1C122.1 230 132.6 224 144 224l400 0c11.5 0 22 6.1 27.7 16.1s5.7 22.2-.1 32.1l-112 192C453.9 474 443.4 480 432 480L32 480c-11.5 0-22-6.1-27.7-16.1s-5.7-22.2 .1-32.1l112-192z"/></svg><span>Open File</span></div>
+        <div id="menu-save" class="menu-item"><svg class="icon" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M64 32C28.7 32 0 60.7 0 96L0 416c0 35.3 28.7 64 64 64l320 0c35.3 0 64-28.7 64-64l0-242.7c0-17-6.7-33.3-18.7-45.3L352 50.7C340 38.7 323.7 32 306.7 32L64 32zm0 96c0-17.7 14.3-32 32-32l192 0c17.7 0 32 14.3 32 32l0 64c0 17.7-14.3 32-32 32L96 224c-17.7 0-32-14.3-32-32l0-64zM224 288a64 64 0 1 1 0 128 64 64 0 1 1 0-128z"/></svg><span>Save</span></div>
+        <div id="menu-save-as" class="menu-item"><svg class="icon" viewBox="0 0 576 512" aria-hidden="true"><path fill="currentColor" d="M0 64C0 28.7 28.7 0 64 0L224 0l0 128c0 17.7 14.3 32 32 32l128 0 0 128-168 0c-13.3 0-24 10.7-24 24s10.7 24 24 24l168 0 0 112c0 35.3-28.7 64-64 64L64 512c-35.3 0-64-28.7-64-64L0 64zM384 336l0-48 110.1 0-39-39c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0l80 80c9.4 9.4 9.4 24.6 0 33.9l-80 80c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l39-39L384 336zm0-208l-128 0L256 0 384 128z"/></svg><span>Save As...</span></div>
+        <div class="menu-divider"></div>
+        <div id="theme-toggle-item" class="menu-item">
+          <svg id="theme-icon-moon" class="icon" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M223.5 32C100 32 0 132.3 0 256S100 480 223.5 480c60.6 0 115.5-24.2 155.8-63.4c5-4.9 6.3-12.5 3.1-18.7s-10.1-9.7-17-8.5c-9.8 1.7-19.8 2.6-30.1 2.6c-96.9 0-175.5-78.8-175.5-176c0-65.8 36-123.1 89.3-153.3c6.1-3.5 9.2-10.5 7.7-17.3s-7.3-11.9-14.3-12.5c-6.3-.5-12.6-.8-19-.8z"/></svg>
+          <svg id="theme-icon-sun" class="icon" viewBox="0 0 512 512" aria-hidden="true" hidden><path fill="currentColor" d="M361.5 1.2c5 2.1 8.6 6.6 9.6 11.9L391 121l107.9 19.8c5.3 1 9.8 4.6 11.9 9.6s1.5 10.7-1.6 15.2L446.9 256l62.3 90.3c3.1 4.5 3.7 10.2 1.6 15.2s-6.6 8.6-11.9 9.6L391 391 371.1 498.9c-1 5.3-4.6 9.8-9.6 11.9s-10.7 1.5-15.2-1.6L256 446.9l-90.3 62.3c-4.5 3.1-10.2 3.7-15.2 1.6s-8.6-6.6-9.6-11.9L121 391 13.1 371.1c-5.3-1-9.8-4.6-11.9-9.6s-1.5-10.7 1.6-15.2L65.1 256 2.8 165.7c-3.1-4.5-3.7-10.2-1.6-15.2s6.6-8.6 11.9-9.6L121 121 140.9 13.1c1-5.3 4.6-9.8 9.6-11.9s10.7-1.5 15.2 1.6L256 65.1 346.3 2.8c4.5-3.1 10.2-3.7 15.2-1.6zM160 256a96 96 0 1 1 192 0 96 96 0 1 1 -192 0zm224 0a128 128 0 1 0 -256 0 128 128 0 1 0 256 0z"/></svg>
+          <span id="theme-label">Dark Mode</span>
+        </div>
+        <div class="menu-divider"></div>
+        <div id="menu-settings" class="menu-item"><svg class="icon" viewBox="0 0 512 512" aria-hidden="true"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="currentColor" d="M195.1 9.5C198.1-5.3 211.2-16 226.4-16l59.8 0c15.2 0 28.3 10.7 31.3 25.5L332 79.5c14.1 6 27.3 13.7 39.3 22.8l67.8-22.5c14.4-4.8 30.2 1.2 37.8 14.4l29.9 51.8c7.6 13.2 4.9 29.8-6.5 39.9L447 233.3c.9 7.4 1.3 15 1.3 22.7s-.5 15.3-1.3 22.7l53.4 47.5c11.4 10.1 14 26.8 6.5 39.9l-29.9 51.8c-7.6 13.1-23.4 19.2-37.8 14.4l-67.8-22.5c-12.1 9.1-25.3 16.7-39.3 22.8l-14.4 69.9c-3.1 14.9-16.2 25.5-31.3 25.5l-59.8 0c-15.2 0-28.3-10.7-31.3-25.5l-14.4-69.9c-14.1-6-27.2-13.7-39.3-22.8L73.5 432.3c-14.4 4.8-30.2-1.2-37.8-14.4L5.8 366.1c-7.6-13.2-4.9-29.8 6.5-39.9l53.4-47.5c-.9-7.4-1.3-15-1.3-22.7s.5-15.3 1.3-22.7L12.3 185.8c-11.4-10.1-14-26.8-6.5-39.9L35.7 94.1c7.6-13.2 23.4-19.2 37.8-14.4l67.8 22.5c12.1-9.1 25.3-16.7 39.3-22.8L195.1 9.5zM256.3 336a80 80 0 1 0 -.6-160 80 80 0 1 0 .6 160z"/></svg><span>Settings</span></div>
+        <div id="menu-credits" class="menu-item"><svg class="icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M256 512A256 256 0 1 0 256 0a256 256 0 1 0 0 512zM216 336h24V272H216c-13.3 0-24-10.7-24-24s10.7-24 24-24h48c13.3 0 24 10.7 24 24v88h8c13.3 0 24 10.7 24 24s-10.7 24-24 24H216c-13.3 0-24-10.7-24-24s10.7-24 24-24zm40-208a32 32 0 1 1 0 64 32 32 0 1 1 0-64z"/></svg><span>About / Credits</span></div>
+      </div>
+    </div>
+  </div>
+
+<div id="action-bar" class="container-flex">
+    <div id="action-bar-left" class="col-left">
+      <svg class="icon" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M64 464c-8.8 0-16-7.2-16-16L48 64c0-8.8 7.2-16 16-16l160 0 0 80c0 17.7 14.3 32 32 32l80 0 0 288c0 8.8-7.2 16-16 16L64 464zM64 0C28.7 0 0 28.7 0 64L0 448c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-293.5c0-17-6.7-33.3-18.7-45.3L274.7 18.7C262.7 6.7 246.5 0 229.5 0L64 0zm56 256c-13.3 0-24 10.7-24 24s10.7 24 24 24l144 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-144 0zm0 96c-13.3 0-24 10.7-24 24s10.7 24 24 24l144 0c13.3 0 24-10.7 24-24s-10.7-24-24-24l-144 0z"></path></svg>
+      <span id="address-bar-name">No File Loaded</span>
+      <span id="address-bar-meta"></span>
+    </div>
+    <div id="action-bar-divider" class="col-center">
+      <div id="action-bar-editor-actions" class="pane-actions">
+	<button id="editor-options-btn" class="pane-btn" title="Display Options">
+	  <svg id="editor-options-icon" class="icon" viewBox="0 0 512 512" aria-hidden="true"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="currentColor" d="M195.1 9.5C198.1-5.3 211.2-16 226.4-16l59.8 0c15.2 0 28.3 10.7 31.3 25.5L332 79.5c14.1 6 27.3 13.7 39.3 22.8l67.8-22.5c14.4-4.8 30.2 1.2 37.8 14.4l29.9 51.8c7.6 13.2 4.9 29.8-6.5 39.9L447 233.3c.9 7.4 1.3 15 1.3 22.7s-.5 15.3-1.3 22.7l53.4 47.5c11.4 10.1 14 26.8 6.5 39.9l-29.9 51.8c-7.6 13.1-23.4 19.2-37.8 14.4l-67.8-22.5c-12.1 9.1-25.3 16.7-39.3 22.8l-14.4 69.9c-3.1 14.9-16.2 25.5-31.3 25.5l-59.8 0c-15.2 0-28.3-10.7-31.3-25.5l-14.4-69.9c-14.1-6-27.2-13.7-39.3-22.8L73.5 432.3c-14.4 4.8-30.2-1.2-37.8-14.4L5.8 366.1c-7.6-13.2-4.9-29.8 6.5-39.9l53.4-47.5c-.9-7.4-1.3-15-1.3-22.7s.5-15.3 1.3-22.7L12.3 185.8c-11.4-10.1-14-26.8-6.5-39.9L35.7 94.1c7.6-13.2 23.4-19.2 37.8-14.4l67.8 22.5c12.1-9.1 25.3-16.7 39.3-22.8L195.1 9.5zM256.3 336a80 80 0 1 0 -.6-160 80 80 0 1 0 .6 160z"></path></svg>
+	</button>
+        <button id="focus-editor-btn" class="pane-btn" title="Focus Editor">
+          <svg id="focus-editor-icon-out" class="icon focus-icon-out" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M32 32C14.3 32 0 46.3 0 64l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L32 32zM64 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 32c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM448 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96z"></path></svg>
+          <svg id="focus-editor-icon-in" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M160 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 10.7-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96zM32 320c-17.7 0-32 10.7-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM352 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 320c-17.7 0-32 10.7-32 32l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-10.7 32-32s-14.3-32-32-32l-96 0z"></path></svg>
+        </button>
+        <button id="copy-editor-btn" class="pane-btn" title="Copy Raw Markdown">
+          <svg id="copy-editor-copy" class="icon" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M384 336l-192 0c-8.8 0-16-7.2-16-16l0-256c0-8.8 7.2-16 16-16l140.1 0L400 115.9 400 320c0 8.8-7.2 16-16 16zM192 384l192 0c35.3 0 64-28.7 64-64l0-204.1c0-12.7-5.1-24.9-14.1-33.9L366.1 14.1c-9-9-21.2-14.1-33.9-14.1L192 0c-35.3 0-64 28.7-64 64l0 256c0 35.3 28.7 64 64 64zM64 128c-35.3 0-64 28.7-64 64L0 448c0 35.3 28.7 64 64 64l192 0c35.3 0 64-28.7 64-64l0-32-48 0 0 32c0 8.8-7.2 16-16 16L64 464c-8.8 0-16-7.2-16-16l0-256c0-8.8 7.2-16 16-16l32 0 0-48-32 0z"></path></svg>
+          <svg id="copy-editor-check" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5 12.5 32.8 12.5 45.3 0z"></path></svg>
+        </button>
+        <button id="select-editor-btn" class="pane-btn" title="Select All">
+          <svg id="select-editor-cursor" class="icon" viewBox="0 0 256 512" aria-hidden="true"><path fill="currentColor" d="M.1 29.3C-1.4 47 11.7 62.4 29.3 63.9l8 .7C70.5 67.3 96 95 96 128.3L96 224l-32 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l32 0 0 95.7c0 33.3-25.5 61-58.7 63.8l-8 .7C11.7 449.6-1.4 465 .1 482.7s16.9 30.7 34.5 29.2l8-.7c34.1-2.8 64.2-18.9 85.4-42.9c21.2 24 51.2 40 85.4 42.9l8 .7c17.6 1.5 33.1-11.6 34.5-29.2s-11.6-33.1-29.2-34.5l-8-.7C185.5 444.7 160 417 160 383.7l0-95.7 32 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-32 0 0-95.7c0-33.3 25.5-61 58.7-63.8l8-.7c17.6-1.5 30.7-16.9 29.2-34.5S239-1.4 221.3 .1l-8 .7C179.2 3.6 149.2 19.7 128 43.7c-21.2-24-51.2-40-85.4-42.9l-8-.7C17-1.4 1.6 11.7 .1 29.3z"></path></svg>
+          <svg id="select-editor-check" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5 12.5 32.8 12.5 45.3 0z"></path></svg>
+        </button>
+        <button id="lock-scroll-btn" class="pane-btn locked" title="Scroll Sync: Locked (click to unlock)">
+          <svg id="lock-icon-locked" class="icon" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M144 144v48H304V144c0-44.2-35.8-80-80-80s-80 35.8-80 80zM80 192V144C80 64.5 144.5 0 224 0s144 64.5 144 144v48h16c35.3 0 64 28.7 64 64V448c0 35.3-28.7 64-64 64H64c-35.3 0-64-28.7-64-64V256c0-35.3 28.7-64 64-64H80z"></path></svg>
+          <svg id="lock-icon-unlocked" class="icon" viewBox="0 0 576 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M352 144c0-44.2 35.8-80 80-80s80 35.8 80 80v48c0 17.7 14.3 32 32 32s32-14.3 32-32V144C576 64.5 511.5 0 432 0S288 64.5 288 144v48H64c-35.3 0-64 28.7-64 64V448c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V256c0-35.3-28.7-64-64-64H352V144z"></path></svg>
+        </button>
+      </div>
+    </div>
+    <div id="action-bar-right" class="col-right">
+      <div id="action-bar-preview-actions" class="pane-actions">
+        <button id="preview-options-btn" class="pane-btn" title="Display Options">
+          <svg id="preview-options-icon" class="icon" viewBox="0 0 512 512" aria-hidden="true"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path fill="currentColor" d="M195.1 9.5C198.1-5.3 211.2-16 226.4-16l59.8 0c15.2 0 28.3 10.7 31.3 25.5L332 79.5c14.1 6 27.3 13.7 39.3 22.8l67.8-22.5c14.4-4.8 30.2 1.2 37.8 14.4l29.9 51.8c7.6 13.2 4.9 29.8-6.5 39.9L447 233.3c.9 7.4 1.3 15 1.3 22.7s-.5 15.3-1.3 22.7l53.4 47.5c11.4 10.1 14 26.8 6.5 39.9l-29.9 51.8c-7.6 13.1-23.4 19.2-37.8 14.4l-67.8-22.5c-12.1 9.1-25.3 16.7-39.3 22.8l-14.4 69.9c-3.1 14.9-16.2 25.5-31.3 25.5l-59.8 0c-15.2 0-28.3-10.7-31.3-25.5l-14.4-69.9c-14.1-6-27.2-13.7-39.3-22.8L73.5 432.3c-14.4 4.8-30.2-1.2-37.8-14.4L5.8 366.1c-7.6-13.2-4.9-29.8 6.5-39.9l53.4-47.5c-.9-7.4-1.3-15-1.3-22.7s.5-15.3 1.3-22.7L12.3 185.8c-11.4-10.1-14-26.8-6.5-39.9L35.7 94.1c7.6-13.2 23.4-19.2 37.8-14.4l67.8 22.5c12.1-9.1 25.3-16.7 39.3-22.8L195.1 9.5zM256.3 336a80 80 0 1 0 -.6-160 80 80 0 1 0 .6 160z"></path></svg>
+        </button>
+        <button id="focus-preview-btn" class="pane-btn" title="Focus Preview">
+          <svg id="focus-preview-icon-out" class="icon focus-icon-out" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M32 32C14.3 32 0 46.3 0 64l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L32 32zM64 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 32c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM448 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96z"></path></svg>
+          <svg id="focus-preview-icon-in" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M160 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 10.7-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96zM32 320c-17.7 0-32 10.7-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM352 64c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 320c-17.7 0-32 10.7-32 32l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-10.7 32-32s-14.3-32-32-32l-96 0z"></path></svg>
+          <!-- Mobile toggle icons (v15.3 post-load UX): hidden on desktop; mobile media query swaps which one is shown based on workspace focus state -->
+          <svg id="focus-preview-toggle-edit" class="icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M410.3 231.7l-118.5-118.5L42.2 362.9 32.7 472.5c-1.4 13.6 9.4 25.9 23.3 27.3l109.6 9.4 249.7-249.7zM471.4 91.7l-50.6-50.6c-18.7-18.7-49.1-18.7-67.9 0L317.5 76.6l118.5 118.5 35.4-35.4c18.7-18.7 18.7-49.1 0-67.9z"/></svg>
+          <svg id="focus-preview-toggle-preview" class="icon" viewBox="0 0 576 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M288 32c-80.8 0-156.5 36.1-206.6 96.4l-13.7 16.6 22.2 22.2C133.9 117.2 207.6 96 288 96s154.1 21.2 198.1 71.2l22.2-22.2-13.7-16.6C444.5 68.1 368.8 32 288 32zM160 256a128 128 0 1 1 256 0 128 128 0 1 1-256 0zM572.6 209.4l-22.2-22.2C505.4 234.5 432 288 288 288S70.6 234.5 25.6 187.2L3.4 209.4C51.4 257.4 130.7 304 288 304s236.6-46.6 284.6-94.6zM572.6 302.6l-22.2-22.2C505.4 327.7 432 384 288 384S70.6 327.7 25.6 280.4L3.4 302.6C51.4 350.6 130.7 400 288 400s236.6-49.4 284.6-97.4z"/></svg>
+        </button>
+        <button id="copy-preview-btn" class="pane-btn" title="Copy Rendered HTML/Text">
+          <svg id="copy-preview-copy" class="icon" viewBox="0 0 448 512" aria-hidden="true"><path fill="currentColor" d="M384 336l-192 0c-8.8 0-16-7.2-16-16l0-256c0-8.8 7.2-16 16-16l140.1 0L400 115.9 400 320c0 8.8-7.2 16-16 16zM192 384l192 0c35.3 0 64-28.7 64-64l0-204.1c0-12.7-5.1-24.9-14.1-33.9L366.1 14.1c-9-9-21.2-14.1-33.9-14.1L192 0c-35.3 0-64 28.7-64 64l0 256c0 35.3 28.7 64 64 64zM64 128c-35.3 0-64 28.7-64 64L0 448c0 35.3 28.7 64 64 64l192 0c35.3 0 64-28.7 64-64l0-32-48 0 0 32c0 8.8-7.2 16-16 16L64 464c-8.8 0-16-7.2-16-16l0-256c0-8.8 7.2-16 16-16l32 0 0-48-32 0z"></path></svg>
+          <svg id="copy-preview-check" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5 12.5 32.8 12.5 45.3 0z"></path></svg>
+        </button>
+        <button id="select-preview-btn" class="pane-btn" title="Select All">
+          <svg id="select-preview-cursor" class="icon" viewBox="0 0 256 512" aria-hidden="true"><path fill="currentColor" d="M.1 29.3C-1.4 47 11.7 62.4 29.3 63.9l8 .7C70.5 67.3 96 95 96 128.3L96 224l-32 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l32 0 0 95.7c0 33.3-25.5 61-58.7 63.8l-8 .7C11.7 449.6-1.4 465 .1 482.7s16.9 30.7 34.5 29.2l8-.7c34.1-2.8 64.2-18.9 85.4-42.9c21.2 24 51.2 40 85.4 42.9l8 .7c17.6 1.5 33.1-11.6 34.5-29.2s-11.6-33.1-29.2-34.5l-8-.7C185.5 444.7 160 417 160 383.7l0-95.7 32 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-32 0 0-95.7c0-33.3 25.5-61 58.7-63.8l8-.7c17.6-1.5 30.7-16.9 29.2-34.5S239-1.4 221.3 .1l-8 .7C179.2 3.6 149.2 19.7 128 43.7c-21.2-24-51.2-40-85.4-42.9l-8-.7C17-1.4 1.6 11.7 .1 29.3z"></path></svg>
+          <svg id="select-preview-check" class="icon" viewBox="0 0 448 512" aria-hidden="true" hidden=""><path fill="currentColor" d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5 12.5 32.8 12.5 45.3 0z"></path></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <div id="restore-banner" class="hidden">
+    <svg class="icon" viewBox="0 0 512 512" aria-hidden="true"><path fill="currentColor" d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-49.7 0-95.1-18.9-129.3-50.3c-11.3-10.3-29.2-9.4-39.5 1.9s-9.4 29.2 1.9 39.5C130.6 493.2 190.6 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C188.8 0 127.2 28.2 75 75z"/></svg>
+    <span id="restore-banner-text">Restore previous document?</span>
+    <div class="rb-actions">
+      <button id="restore-banner-restore" class="rb-btn primary">Restore</button>
+      <button id="restore-banner-dismiss" class="rb-btn">Dismiss</button>
+    </div>
+  </div>
+
+  <div id="workspace">
+    <!-- Welcome Screen (visible on empty state, replaced by panes when content loads) -->
+    <div id="welcome-screen">
+      <div class="welcome-card">
+        <h2 class="welcome-heading">Open a Markdown file</h2>
+        <p class="welcome-subtext">Drag and drop a <code>.md</code> or <code>.txt</code> file, or a direct link to a markdown file, here, or</p>
+        <button id="start-new-doc-btn" type="button">Start new document</button>
+        <label for="file-input" class="welcome-browse-btn">Browse Files</label>
+        <p class="welcome-hint">Your file stays on your device. Nothing is uploaded.</p>
+      </div>
+    </div>
+
+    <!-- Editor Pane -->
+    <div id="editor-pane" class="pane-container">
+      <textarea id="editor" placeholder="Type Markdown or load a file above..."></textarea>
+    </div>
+
+    <!-- Preview Pane -->
+    <div id="preview-pane" class="pane-container">
+      <div id="preview"></div>
+    </div>
+  </div>
+
+  <!-- Guide Modal -->
+  <div id="guide-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Markdown Quick Guide</h3>
+        <button id="modal-close" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <h2 id="basic-syntax">Basic Syntax</h2>
+        <p>These are the elements outlined in John Gruber's original design document. All Markdown applications support these elements.</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Element</th>
+              <th>Markdown Syntax</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Heading</td>
+              <td><code># H1<br>## H2<br>### H3</code></td>
+            </tr>
+            <tr>
+              <td>Bold</td>
+              <td><code>**bold text**</code></td>
+            </tr>
+            <tr>
+              <td>Italic</td>
+              <td><code>*italicized text*</code></td>
+            </tr>
+            <tr>
+              <td>Blockquote</td>
+              <td><code>&gt; blockquote</code></td>
+            </tr>
+            <tr>
+              <td>Ordered List</td>
+              <td><code>1. First item<br>2. Second item<br>3. Third item</code></td>
+            </tr>
+            <tr>
+              <td>Unordered List</td>
+              <td><code>- First item<br>- Second item<br>- Third item</code></td>
+            </tr>
+            <tr>
+              <td>Code</td>
+              <td><code>`code`</code></td>
+            </tr>
+            <tr>
+              <td>Horizontal Rule</td>
+              <td><code>---</code></td>
+            </tr>
+            <tr>
+              <td>Link</td>
+              <td><code>[title](https://www.example.com)</code></td>
+            </tr>
+            <tr>
+              <td>Image</td>
+              <td><code>![alt text](image.jpg)</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 id="extended-syntax">Extended Syntax</h2>
+        <p>These elements extend the basic syntax by adding additional features. Not all Markdown applications support these elements.</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Element</th>
+              <th>Markdown Syntax</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Table</td>
+              <td><code>| Syntax | Description |<br>| ----------- | ----------- |<br>| Header | Title |<br>| Paragraph | Text |</code></td>
+            </tr>
+            <tr>
+              <td>Fenced Code Block</td>
+              <td><code>```<br>{<br>  "firstName": "John",<br>  "lastName": "Smith",<br>  "age": 25<br>}<br>```</code></td>
+            </tr>
+            <tr>
+              <td>Footnote</td>
+              <td><code>Here's a sentence with a footnote. [^1]<br><br>[^1]: This is the footnote.</code></td>
+            </tr>
+            <tr>
+              <td>Heading ID</td>
+              <td><code>### My Great Heading {#custom-id}</code></td>
+            </tr>
+            <tr>
+              <td>Definition List</td>
+              <td><code>term<br>: definition</code></td>
+            </tr>
+            <tr>
+              <td>Strikethrough</td>
+              <td><code>~~The world is flat~~</code></td>
+            </tr>
+            <tr>
+              <td>Task List</td>
+              <td><code>- [x] Write the press release<br>- [ ] Update the website<br>- [ ] Contact the media</code></td>
+            </tr>
+            <tr>
+              <td>Emoji</td>
+              <td><code>That is so funny! :joy:</code></td>
+            </tr>
+            <tr>
+              <td>Highlight</td>
+              <td><code>I need to highlight these ==very important words==.</code></td>
+            </tr>
+            <tr>
+              <td>Subscript</td>
+              <td><code>H~2~O</code></td>
+            </tr>
+            <tr>
+              <td>Superscript</td>
+              <td><code>X^2^</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Credits Modal -->
+  <div id="credits-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>About / Credits</h3>
+        <button id="credits-close" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p>Version 1.0.15</p>
+        <p><strong>Icons</strong> by <a href="https://fontawesome.com" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Font Awesome</a> (Free v7.3.1), licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">CC BY 4.0</a>.</p>
+        <p><strong>Markdown parsing</strong> by <a href="https://github.com/markedjs/marked" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">marked</a> v18.0.9 (MIT License).</p>
+        <p><strong>HTML sanitization</strong> by <a href="https://github.com/cure53/DOMPurify" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">DOMPurify</a> 3.4.13 (Apache 2.0 / MPL 2.0).</p>
+        <p><strong>Quick Guide</strong> content adapted from <a href="https://www.markdownguide.org" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">The Markdown Guide</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">CC BY-SA 3.0</a>). Markdown was created by <a href="https://daringfireball.net/projects/markdown/" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">John Gruber</a>.</p>
+        <hr>
+        <h4>Privacy policy</h4>
+        <p>mdview is a single-page application that runs entirely in your browser. <br><a href="PRIVACY.md" data-doc="PRIVACY.md" title="Open the full privacy policy in a new modal">Read the full privacy policy</a>.</p>
+        <hr>
+        <h4>Local data storage</h4>
+        <p>mdview keeps a copy of your current document in your browser's sessionStorage, localStorage, and IndexedDB so that a refresh, a browser restart, or an accidental tab close does not lose your work. <br><a href="STORAGE.md" data-doc="STORAGE.md" title="Open the full local data storage details in a new modal">Read the full local data storage details</a>.</p>
+        <hr>
+      </div>
+    </div>
+  </div>
+
+  <!-- Format Picker Modal (shown during Save As) -->
+  <div id="format-picker" class="modal-overlay">
+    <div class="format-picker-content">
+      <h3>Save As Format</h3>
+      <p>Choose the format for the exported file:</p>
+      <div class="format-options">
+        <button id="fmt-md" class="format-btn" data-format="md">
+          <svg class="icon" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M64 0C28.7 0 0 28.7 0 64L0 448c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-288-128 0c-17.7 0-32-14.3-32-32L224 0 64 0zM256 0l0 128 128 0L256 0zM112 256l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 64l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 64l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16z"/></svg>
+          <span class="format-label">Markdown</span>
+          <span class="format-ext">.md</span>
+        </button>
+        <button id="fmt-html" class="format-btn" data-format="html">
+          <svg class="icon" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M64 0C28.7 0 0 28.7 0 64L0 448c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-288-128 0c-17.7 0-32-14.3-32-32L224 0 64 0zM256 0l0 128 128 0L256 0zM153 289l-31 31 31 31c9.4 9.4 9.4 24.6 0 33.9s-24.6 9.4-33.9 0L71 337c-9.4-9.4-9.4-24.6 0-33.9l48-48c9.4-9.4 24.6-9.4 33.9 0s9.4 24.6 0 33.9zM265 255l48 48c9.4 9.4 9.4 24.6 0 33.9l-48 48c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l31-31-31-31c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0z"/></svg>
+          <span class="format-label">HTML</span>
+          <span class="format-ext">.html</span>
+        </button>
+        <button id="fmt-txt" class="format-btn" data-format="txt">
+          <svg class="icon" viewBox="0 0 384 512" aria-hidden="true"><path fill="currentColor" d="M64 0C28.7 0 0 28.7 0 64L0 448c0 35.3 28.7 64 64 64l256 0c35.3 0 64-28.7 64-64l0-288-128 0c-17.7 0-32-14.3-32-32L224 0 64 0zM256 0l0 128 128 0L256 0zM112 256l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 64l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 64l160 0c8.8 0 16 7.2 16 16s-7.2 16-16 16l-160 0c-8.8 0-16-7.2-16-16s7.2-16 16-16z"/></svg>
+          <span class="format-label">Plain Text</span>
+          <span class="format-ext">.txt</span>
+        </button>
+      </div>
+      <button id="fmt-cancel" class="close-btn">Cancel</button>
+    </div>
+  </div>
+
+  <!-- Settings Modal (Step 29: opt-in PHP proxy for URL drag-drop) -->
+  <div id="settings-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Settings</h3>
+        <button id="settings-close" class="close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-row">
+          <label class="settings-checkbox-label">
+            <input type="checkbox" id="setting-use-proxy">
+            <span>Use bundled PHP proxy for URL drag-drop</span>
+          </label>
+          <details id="proxy-help" class="settings-help">
+            <summary>Why would I enable this?</summary>
+            <p>Browsers refuse to share cross-origin response bodies with JavaScript unless the remote server explicitly opts in via <code>Access-Control-Allow-Origin</code>. Most servers don't. Enabling the proxy routes every dragged URL through <code>proxy.php</code> on <em>this</em> server, which fetches the remote file as the server and returns it to your browser as a same-origin response. CORS doesn't apply.</p>
+            <p><strong>Privacy:</strong> when enabled, every URL you drag passes through your server. The URL and response body will be visible to the server's logs. Disable this on shared or untrusted hosts.</p>
+            <p><strong>Requirement:</strong> your host must serve <code>proxy.php</code> and have PHP enabled. On static-only hosts (GitHub Pages, S3, Netlify static), leave this off &mdash; every drag will fail until you switch hosts.</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- URL Loading Indicator (Step 30): floating overlay shown when drop-zone
+       is hidden (mobile, content already loaded). Sibling of drop-zone's
+       inline spinner; only one is visible at a time. -->
+  <div id="url-loading-overlay" class="hidden">
+    <svg class="spinner" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="40 60" stroke-linecap="round" opacity="0.25"/><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="15 85" stroke-dashoffset="-25"/></svg>
+    <span id="url-loading-overlay-label">Loading...</span>
+    <button id="url-loading-cancel" type="button">Cancel</button>
+  </div>
+
+  <!-- Docs Modal (Step 39): reusable container for externally-hosted markdown
+       files (PRIVACY.md, STORAGE.md, etc.) referenced via [data-doc] links
+       from other modals (e.g., the About / Credits modal). Loaded by JS at
+       click time; rendered through the marked -> DOMPurify chain. -->
+  <div id="docs-modal" class="modal-overlay" aria-modal="true">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>&nbsp;</h3><button id="docs-close" class="close-btn" title="Close">&times;</button>
+      </div>
+      <div id="docs-modal-body" class="modal-body docs-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="assets/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Serve mdview.html as the default directory entry point on Apache
+DirectoryIndex mdview.html
+
+

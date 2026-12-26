@@ -1,0 +1,12 @@
+# Local development history, tracking docs, and internal host references
+dev/
+chrome-extension/
+AGENTS.md
+HOST_AND_PHP.md
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

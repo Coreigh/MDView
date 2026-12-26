@@ -33,18 +33,20 @@ MDView is engineered to operate entirely on the client side as a single-page arc
 * Target environment: Modern web browsers (with upcoming compilation vectors)
 
 ------------------------------
-## Deployment & Usage## Web Deployment
-MDView is designed as a self-contained deployment. Host on your local webserver or launch a lightweight web server with Python:
+## Deployment & Usage
+### Web Deployment
+MDView is designed as a self-contained deployment. Host on your local web server or launch a lightweight web server with Python:
 
    1. Clone or download the repository contents.
-   2. Serve the directory using any static web server, or open the primary index.html file directly in a browser environment.
+   2. Serve the directory using any static web server, or open `mdview.html` directly in a browser environment.
+   3. **Apache example:** The included `.htaccess` file sets `DirectoryIndex mdview.html` so visiting the folder URL loads `mdview.html` automatically (no host-specific rewrite rules are required). Keep `PRIVACY.md` and `STORAGE.md` alongside `mdview.html` so the in-app About / Credits documentation modals load cleanly.
 
 # Example using a basic Python static server
 ```
 python3 -m http.server 8080
 ```
 
-Once running, open your prowser and navigate to `http://localhost:8080`.
+Once running, open your browser and navigate to `http://localhost:8080/mdview.html`.
 
 If you do not have Python installed, you can follow the official [Python Download and Installation Guide](https://www.python.org/downloads/ "Python Downloads").
 
